@@ -8,13 +8,13 @@
 
 | Tầng | File | Chức năng |
 | :--- | :--- | :--- |
-| **Route** | `src/routes/user.routes.js` (`L1-28`) | 9 endpoint (`/me*`, `/forgot-password`, `/reset-password`, `/staff`) |
-| **Middleware** | `src/middlewares/auth.middleware.js` | `protect` (7 route); `authorize(5 roles)` trên `GET /staff` |
-| **Validator** | `src/validators/user.validator.js` (`L1-144`) | Validate profile, OTP 6 số, password, query lọc nhân sự |
-| **Controller** | `src/controllers/user.controller.js` (`L1-164`) | Nhận `req.user.id` từ token (chống IDOR), trả `devToken` khi chưa có SMTP |
-| **Service** | `src/services/user.service.js` (`L1-381`) | OTP + Nodemailer, cập nhật profile, đổi/reset pass, lọc nhân sự theo lịch bận |
-| **Models liên quan** | `User.js`, `Service.js`, `StaffSchedule.js` | Đọc/ghi `User`; `listStaff` đọc thêm `Service` & `StaffSchedule` |
-| **Test** | `tests/user.test.js`, `tests/services/user.service.test.js` | Test đầy đủ OTP, quên pass, đổi pass, lọc nhân sự |
+| **Route** | `src/routes/user.routes.js` (`L1-36`) | 10 endpoint (`/me*`, `/forgot-password`, `/reset-password`, `/staff`, `/staff/:staffId/queue`) |
+| **Middleware** | `src/middlewares/auth.middleware.js` | `protect` (8 route); `authorize(5 roles)` trên `GET /staff`; `authorize('Receptionist', 'Admin')` trên `GET /staff/:staffId/queue` |
+| **Validator** | `src/validators/user.validator.js` | Validate profile, OTP 6 số, password, query lọc nhân sự (`includeWorkload`), `staffId` |
+| **Controller** | `src/controllers/user.controller.js` (`L1-194`) | Nhận `req.user.id` từ token (chống IDOR), tự bật `includeWorkload` cho Lễ tân, trả `devToken` khi chưa có SMTP |
+| **Service** | `src/services/user.service.js` (`L1-562`) | OTP + Nodemailer, cập nhật profile, đổi/reset pass, lọc nhân sự + **tính độ đông hàng đợi 2 lớp cho cả `Veterinarian` & `Groomer`** |
+| **Models liên quan** | `User.js`, `Service.js`, `StaffSchedule.js`, `AppointmentService.js` | Đọc/ghi `User`; `listStaff` & `getStaffQueueDetail` đọc thêm `Service`, `StaffSchedule`, `AppointmentService` |
+| **Test** | `tests/user.test.js`, `tests/services/user.service.test.js`, `tests/validators/user.validator.test.js`, `tests/roomAndQueue.test.js` | Test đầy đủ OTP, quên/đổi pass, lọc nhân sự & độ đông 2 lớp cho Bác sĩ + Groomer |
 
 ---
 
@@ -75,19 +75,38 @@
 
 ---
 
-### 2.5. `GET /api/users/staff` — Tra cứu danh sách Bác sĩ / Groomer khả dụng
+### 2.5. `GET /api/users/staff` — Tra cứu danh sách Bác sĩ / Groomer khả dụng & Độ đông hàng đợi (Lớp 1)
 - **Quyền:** Tất cả 5 role đã đăng nhập — `user.routes.js:21-26`.
-- **Query:** `role?` (`Veterinarian|Groomer`), `status?` (mặc định `Active`), `search?`, `date?`/`workDate?` (`YYYY-MM-DD`), `shift?` (`MORNING|AFTERNOON|EVENING`), `time?` (`HH:mm`), `serviceId?`, `page?`, `limit?` (`1–100`).
-- **Luồng thông minh (`user.service.js:290-369`):**
-  1. Nếu truyền `serviceId` (`L304-321`): đọc `Service` (`404` nếu không thấy) → suy ra `requiredRole` (Grooming → `Groomer`, khác → `Veterinarian`). Nếu client lọc `role` mâu thuẫn với `requiredRole` → trả mảng rỗng ngay (`L314-319`).
-  2. Nếu truyền `date`/`workDate` hoặc `shift` (`L328-350`): tự tính `effectiveShift` (từ `shift`, hoặc suy từ `time`, hoặc giờ hiện tại VN nếu là hôm nay) → gọi `findBusyStaffIds` từ `staffSchedule.service.js` → loại trừ bằng `filter._id = { $nin: busyIds }` (**mô hình Blacklist**).
-  3. Tìm kiếm regex đã escape chống ReDoS (`L22, L352-356`), chỉ `.select('code fullName role status')` (`L20`, không lộ SĐT/email/password), chạy song song `find` + `countDocuments` (`L360-363`).
+- **Query:** `role?` (`Veterinarian|Groomer`), `status?` (mặc định `Active`), `search?`, `date?`/`workDate?` (`YYYY-MM-DD`), `shift?` (`MORNING|AFTERNOON|EVENING`), `time?` (`HH:mm`), `serviceId?`, `includeWorkload?` (`true|false`), `page?`, `limit?` (`1–100`).
+- **Tự bật `includeWorkload` cho Lễ tân (`user.controller.js:136-144`):** Nếu client không truyền rõ `includeWorkload`, khi `req.user.role === 'Receptionist'` gọi kèm `role=Veterinarian`, `role=Groomer` hoặc `serviceId` thì BE tự bật `includeWorkload = true`.
+- **Luồng thông minh (`user.service.js:325-460`):**
+  1. Nếu truyền `serviceId` (`L340-357`): đọc `Service` (`404` nếu không thấy) → suy ra `requiredRole` (`Grooming → Groomer`, khác → `Veterinarian`). Nếu client lọc `role` mâu thuẫn → trả mảng rỗng ngay.
+  2. Nếu truyền `date`/`workDate` hoặc `shift` (`L364-386`): tự tính `effectiveShift` → gọi `findBusyStaffIds` từ `staffSchedule.service.js` → loại trừ bằng `filter._id = { $nin: busyIds }` (**mô hình Blacklist**).
+  3. **Khi `includeWorkload === true` (`L409-459`):** Truy vấn 1 lần (`$in`) tất cả `AppointmentService` đang `InProgress` hoặc `Waiting` của toàn bộ **`Veterinarian` và `Groomer`** khớp bộ lọc → gọi `buildWorkloadSummary` tính `{ inProgressCount, waitingCount, totalActiveCount, estimatedWaitMinutes, workloadStatus: 'Free' | 'InExam' | 'Busy' }` (`0 ca → Free`, `1-2 ca → InExam`, `>= 3 ca → Busy`) → **sắp xếp nhân sự ít thời gian chờ & ít ca nhất lên đầu** rồi mới cắt trang.
+  4. Tìm kiếm regex đã escape chống ReDoS, chỉ `.select('code fullName role status')` (không lộ SĐT/email/password).
 
 | Case | HTTP | Kết quả / Message | Code ở đâu |
 | :--- | :-: | :--- | :--- |
-| Thành công | **`200`** | `{ items: [{ _id, code, fullName, role, status }], pagination }` | `user.service.js:365-368` |
-| Sai query (`role`, `date`, `shift`, `time`, `serviceId`, `page`, `limit`) | **`400`** | `{ message: 'Dữ liệu không hợp lệ', errors }` | `user.controller.js:132`, `user.validator.js:100-135` |
-| `serviceId` không tồn tại | **`404`** | `'Không tìm thấy dịch vụ'` | `user.service.js:308-312` |
+| Thành công (có hoặc không có `workload`) | **`200`** | `{ items: [{ _id, code, fullName, role, status, workload? }], pagination }` | `user.service.js:402-405, 456-459` |
+| Sai query (`role`, `date`, `shift`, `time`, `serviceId`, `includeWorkload`, `page`, `limit`) | **`400`** | `{ message: 'Dữ liệu không hợp lệ', errors }` | `user.controller.js:132`, `user.validator.js` |
+| `serviceId` không tồn tại | **`404`** | `'Không tìm thấy dịch vụ'` | `user.service.js:344-348` |
+
+---
+
+### 2.6. `GET /api/users/staff/:staffId/queue` — Chi tiết hàng đợi của 1 Bác sĩ / Groomer (Lớp 2)
+- **Quyền:** Chỉ `Receptionist` và `Admin` — `user.routes.js:29-34`. (`PetOwner`, `Veterinarian`, `Groomer` bị **`403`**).
+- **Luồng (`user.service.js:463-548`):**
+  1. Kiểm tra `staffId` hợp lệ (`400`), tìm user (`404`).
+  2. Chỉ hỗ trợ 2 vai trò lâm sàng **`STAFF_ROLES = ['Veterinarian', 'Groomer']`** — truyền ID của `Receptionist`/`Admin`/`PetOwner` trả **`400`** (`L468-473`).
+  3. Lấy danh sách `AppointmentService` của nhân sự đang `InProgress | Waiting`, populate `serviceId` (`code, name, defaultDuration`) và `orderId → petId`.
+  4. Sắp xếp: **`InProgress` trước `Waiting` → `isEmergency: true` trước → `enqueueAt` tăng dần** (`L490-502`), tính `waitingMinutes` từ `enqueueAt` → trả **`200`** `{ message, data: { staff, workload, items } }`.
+
+| Case | HTTP | Kết quả / Message | Code ở đâu |
+| :--- | :-: | :--- | :--- |
+| Lễ tân / Admin xem hàng đợi Bác sĩ hoặc Groomer thành công | **`200`** | `{ message: 'Lấy chi tiết hàng đợi của nhân sự thành công', data: { staff, workload, items } }` | `user.controller.js:174-177`, `user.service.js:543-547` |
+| `staffId` sai ObjectId / Không phải `Veterinarian` hay `Groomer` | **`400`** | `'Dữ liệu không hợp lệ'` / `'Chỉ hỗ trợ xem chi tiết hàng đợi cho Bác sĩ thú y (Veterinarian) hoặc Nhân viên Spa (Groomer)'` | `user.controller.js:170`, `user.service.js:468-473` |
+| Role không phải `Receptionist`/`Admin` | **`403`** | `'Bạn không có quyền...'` | `user.routes.js:32` |
+| Không tìm thấy nhân sự | **`404`** | `'Không tìm thấy nhân sự'` | `user.service.js:465-467` |
 
 ---
 

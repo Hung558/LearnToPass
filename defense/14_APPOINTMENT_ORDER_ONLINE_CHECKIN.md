@@ -1,6 +1,6 @@
 # 14 — Đặt Lịch Online, Check-in Quầy, Hủy Lịch & Quét Quá Hạn (`/api/appointment-orders`)
 
-> **Tóm tắt nói trong 20 giây:** Quản lý vòng đời đơn hẹn từ lúc `PetOwner` đặt online (tự giữ chỗ chuồng dự kiến theo ngày + BCC email báo Lễ tân), Lễ tân Check-in 1 chạm trong `runWithTransaction` (ghi phiếu `intake`, phân công BS/Groomer + cấp `queueNo → Waiting`, gán chuồng `Available → Occupied`), đến Hủy lịch (`BR-07`: khách tự hủy trước ≥ 2 tiếng, Lễ tân hủy trước khi có dịch vụ chạy + tự giải phóng chuồng) và Admin kích hoạt tay `JOB-01`.
+> **Tóm tắt nói trong 20 giây:** Quản lý vòng đời đơn hẹn từ lúc `PetOwner` đặt online (tự giữ chỗ chuồng dự kiến theo ngày + BCC email báo Lễ tân), xem lịch hẹn của mình (**hiện cả Online lẫn Walk-in**), Lễ tân dời lịch nối tiếp dịch vụ (`reschedule`, cho phép lố 21:00 tối đa 23:59), Lễ tân Check-in 1 chạm trong `runWithTransaction` (phân công BS/Groomer + cấp `queueNo → Waiting`, gán chuồng `Available → Occupied`), đến Hủy lịch (`BR-07`) và Admin kích hoạt tay `JOB-01` (quá hạn 30 phút).
 
 ---
 
@@ -24,18 +24,25 @@
 - **Body:** `{ petId*, date* (YYYY-MM-DD >= hôm nay), slotStart? (08:00–20:59, nếu hôm nay phải > giờ hiện tại VN), slotEnd? (<=21:00, > slotStart), note? (≤500) }`.
 - **Luồng (`appointmentOrder.service.js:352-413`):**
   1. Kiểm tra `Pet` thuộc `ownerId` (`404`) và chưa `Deleted` (`400`) (`L354-360`).
-  2. Chống đặt trùng 1 thú cưng 2 đơn chưa hủy trong cùng ngày (`409`, `L363-370`).
-  3. **Tự động giữ chỗ chuồng dự kiến (`findAvailableReservedCageId`, `L156-221`):** tìm chuồng `isIsolated: false`, chưa bị giữ cho ngày `date` (nếu là hôm nay loại thêm chuồng đang `CageAssignment` mở), lọc tải trọng `BR-11`, ưu tiên khu `Holding` + cỡ vừa nhỏ nhất → lưu vào `reservedCageId` (**không đổi `Cage.status` sang `Occupied` để tránh khóa chuồng của ngày khác**).
-  4. Sinh mã `APT-XXXXXX` (retry 5 lần, hết 5 lần `500`), tạo `AppointmentOrder` (`isOnline: true`, `derivedStatus: 'Booked'`), gửi email BCC cho toàn bộ Lễ tân `Active` đã verify email (`L123-150`, fire-and-forget không làm hỏng đơn) → trả **`201`**.
+  2. Chống đặt trùng 1 thú cưng 2 đơn đang hoạt động trong cùng ngày (`derivedStatus: { $nin: ['Cancelled', 'Done', 'Overdue'] }` → cho phép đặt lại trong ngày nếu đơn cũ đã `Done`, `Cancelled` hoặc `Overdue`; trùng trả **`409`**).
+  3. **Tự động giữ chỗ chuồng dự kiến (`findAvailableReservedCageId`):** tìm chuồng `isIsolated: false`, `status ∈ ['Available', 'Occupied']` (loại chuồng đã `Deleted`), chưa bị giữ cho ngày `date` (nếu là hôm nay loại thêm chuồng đang `CageAssignment` mở), lọc tải trọng `BR-11`, ưu tiên khu `Holding` + cỡ vừa nhỏ nhất → lưu vào `reservedCageId` (**không đổi `Cage.status` sang `Occupied` để tránh khóa chuồng của ngày khác**).
+  4. Sinh mã `APT-XXXXXX` (retry 5 lần, hết 5 lần `500`), tạo `AppointmentOrder` (`isOnline: true`, `derivedStatus: 'Booked'`), gửi email BCC cho toàn bộ Lễ tân `Active` đã verify email (fire-and-forget không làm hỏng đơn) → trả **`201`**.
 
 ### 2.2. `GET /api/appointment-orders/me`, `GET /me/:id`, `GET /` — Xem danh sách & chi tiết
-- `GET /me` (`PetOwner`, `L418-439`): lọc `status`, `from`, `to`, phân trang → gọi `enrichOrdersWithCageAndServices` (`L242-346`, gom batch `$in` lấy chuồng + dịch vụ + `currentService` tránh N+1).
-- `GET /me/:id` (`PetOwner`, `L441-494`): lọc `{ _id: id, ownerId, isOnline: true }` (chống IDOR → `404`), trả kèm `services`, `cage`, `currentService`.
-- `GET /` (`Admin`, `Receptionist`, `L500-544`): xem cả Online & Walk-in, lọc `status`, `isOnline`, `ownerId`, `petId`, `code` (`APT-XXXXXX`), `from`, `to`, phân trang.
+- `GET /me` (`PetOwner`): **đã bỏ điều kiện `isOnline: true`** → trả cả lịch hẹn **Online lẫn Walk-in** của chủ nuôi, lọc `status`, `from`, `to`, phân trang → gọi `enrichOrdersWithCageAndServices` (gom batch `$in` lấy chuồng + dịch vụ + `currentService` tránh N+1).
+- `GET /me/:id` (`PetOwner`): lọc `{ _id: id, ownerId }` (chống IDOR → `404`), xem chi tiết được cả đơn Online và Walk-in, trả kèm `services`, `cage`, `currentService`.
+- `GET /` (`Admin`, `Receptionist`): xem cả Online & Walk-in, sắp xếp mới nhất theo `createdAt: -1`, lọc `status`, `isOnline`, `ownerId`, `petId`, `code` (`APT-XXXXXX`), `from`, `to`, phân trang.
 
-### 2.3. `PATCH /api/appointment-orders/:id/check-in` — Lễ tân Check-in (`UC-22`)
-- **Quyền:** `Receptionist` — `appointmentOrder.routes.js:26`.
-- **Body (tùy chọn tất cả):** `{ cageId?, requiresIsolation?, intake?: { symptoms*, initialCondition* }, note?, assignedStaffId? XOR serviceAssignments?: [{ appointmentServiceId*, assignedStaffId* }] }`.
+### 2.3. `PATCH /api/appointment-orders/:id/reschedule` — Lễ tân dời ngày / giờ hẹn (`E5`)
+- **Quyền:** `Receptionist`.
+- **Body:** `{ date* (YYYY-MM-DD >= hôm nay), slotStart* (08:00–20:59), slotEnd? (tùy chọn, <= 23:59) }`.
+- **Luồng thông minh:**
+  1. Chỉ cho dời khi đơn đang `Booked` (`409` nếu đã Check-in/Done/Cancelled); kiểm tra trùng lịch thú cưng cùng ngày loại trừ `['Cancelled', 'Done', 'Overdue']` (`409`).
+  2. **Tính lại khung giờ nối tiếp cho từng dịch vụ `Booked`** theo `defaultDuration` (mặc định 30p) — nếu tổng thời lượng dịch vụ kéo dài quá `21:00` (tối đa `23:59`), hệ thống vẫn cho phép (chỉ bắt buộc `slotStart` trong khung nhận khách `08:00–20:59`), đồng bộ lại `order.slotEnd` theo dịch vụ cuối cùng → **`200`**.
+
+### 2.4. `PATCH /api/appointment-orders/:id/check-in` — Lễ tân Check-in (`UC-22`)
+- **Quyền:** `Receptionist`. *(Đã bỏ field `intake` khỏi `AppointmentOrder`, giữ `note` chung và thêm `endedAt` được gán khi hóa đơn `Paid`.)*
+- **Body (tùy chọn tất cả):** `{ cageId?, requiresIsolation?, note?, assignedStaffId? XOR serviceAssignments?: [{ appointmentServiceId*, assignedStaffId* }] }`.
 - **Luồng 2 pha + Transaction (`appointmentOrder.service.js:684-947`):**
   1. **Kiểm tra trước khi ghi (`L693-746`):** đơn phải tồn tại (`404`) và đang `Booked` (`409`). Nếu có `cageId` hoặc đơn có `reservedCageId` từ lúc đặt online → `assertCageReadyForCheckIn` (`L560-582`: tồn tại `404`, `Available` `409`, đạt `BR-11` `400`). Nếu có phân công nhân sự → `prepareServiceStaffAssignments` (`L588-676`: dịch vụ thuộc đơn `404`, chưa `InProgress/Done/Cancelled/Overdue` `409`, nhân sự tồn tại `404`, là `Vet/Groomer` & `Active` `400`, khớp `requiredRole` `400`, **không báo bận ca đó trên `StaffSchedule`** `409`).
   2. **Ghi đồng bộ trong `runWithTransaction(runCheckInWrite)` (`L767-935`):**

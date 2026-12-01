@@ -30,7 +30,7 @@
   3. **Gọi AI đa cổng (`analyzePetHealthWithAi`, `gemini.js:561-658`):**
      - Prompt theo chuẩn **AAHA / AVMA Veterinary Teletriage** (`gemini.js:119-218`), cấm chẩn đoán khẳng định & cấm kê đơn thuốc (`BR-20`).
      - Luân chuyển `GEMINI_API_KEY_1..N` → `GROQ_API_KEY_1..N` (tự chuyển sang `qwen/qwen3.8-27b` nếu có ảnh) trong deadline cứng **`30s`**.
-     - Chuẩn hóa JSON trả về (`urgency`: `Routine|Monitor|Urgent`, `redFlags`, `visualFindings`, `possibleCauses`, `advice`, `contraindications`, tối đa 3 `recommendedServices` đối chiếu đúng `Service` thật trong DB, `bookingNoteDraft ≤ 500`, câu miễn trừ `MSG33`).
+     - Chuẩn hóa JSON trả về (`urgency`: giữ nguyên enum `Routine | Monitor | Urgent` để FE lọc/gắn màu badge; riêng `bookingNoteDraft ≤ 500` hiển thị mức độ bằng tiếng Việt **`Khẩn cấp` / `Cần theo dõi` / `Thông thường`** qua `URGENCY_LABELS_VI` ở `gemini.js:355-361`; `redFlags`, `visualFindings`, `possibleCauses`, `advice`, `contraindications`, tối đa 3 `recommendedServices` đối chiếu đúng `Service` thật trong DB, câu miễn trừ `MSG33`).
      - Tất cả key đều lỗi → **`503`** (`MSG34`); gặp timeout → **`504`** (`MSG34`).
   4. **Upload ảnh lên Cloudinary SAU khi AI thành công (`L220-223`):** Đẩy song song vào `vcmos/ai-assessments` (lỗi → **`502`**).
   5. **Lưu bảng riêng `AiAssessment` (`L225-249`):** Tuyệt đối không ghi vào `MedicalRecord` → trả **`201`** `{ message, assessment }`.

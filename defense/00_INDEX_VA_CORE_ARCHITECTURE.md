@@ -1,48 +1,65 @@
 # 00 — Mục Lục Tài Liệu Bảo Vệ & Kiến Trúc Cốt Lõi (VCMOS_BE)
 
-> **Nguồn chân lý duy nhất (Single Source of Truth):** Mã nguồn thực tế trong `VCMOS_BE/server.js` và `VCMOS_BE/src/` (**115 file `.js`** + `server.js` = **116 file code**, 18 Mongoose Models, 20 Route files, 22 bộ Controller/Service/Validator, 26 Test files, 96 file đặc tả trong `api/`).
-> **Mục tiêu:** Tra cứu trong **5 giây** khi hội đồng hỏi code, luồng dữ liệu, DB/Index/Transaction, bảo mật và toàn bộ HTTP status code.
+> **Nguồn chân lý duy nhất (Single Source of Truth):** Mã nguồn thực tế trong `VCMOS_BE/server.js` và `VCMOS_BE/src/` (**121 file `.js`** + `server.js` = **122 file code**, 19 Mongoose Models, 21 Route files, 23 bộ Controller/Service/Validator, **35 Test suites — 2,243 test cases PASS**).
+> **Mục tiêu:** Tra cứu trong **5 giây** khi hội đồng hỏi code, luồng dữ liệu, dịch vụ bên thứ 3, DB/Index/Transaction, bảo mật và toàn bộ HTTP status code.
 
 ---
 
-## 1. Kế hoạch bộ tài liệu `docs/defense/` (25 file — Độ phủ 100% mã nguồn)
+## 1. Kế hoạch bộ tài liệu `docs/defense/` (Độ phủ 100% mã nguồn)
 
 ### A. Nhóm Nền Tảng (4 file: `00` → `03`)
 
 | # | File tài liệu | Phạm vi phụ trách | File mã nguồn & test chịu trách nhiệm |
 | :-: | :--- | :--- | :--- |
 | `00` | `00_INDEX_VA_CORE_ARCHITECTURE.md` *(file này)* | Tổng mục lục, chênh lệch Code vs README, vòng đời Request, bảng HTTP Status & Error Format | `server.js`, `package.json`, `README.md`, `.env.example` |
-| `01` | `01_DATABASE_MODELS_INDEXES_TRANSACTIONS.md` | Toàn bộ 18 Schema, quan hệ ERD, Unique Partial Index, Compound Index, `runWithTransaction` + fallback rollback, Seed | `src/config/db.js`, toàn bộ 18 file `src/models/*.js`, `src/utils/transaction.js`, `src/seeds/seed.js` |
-| `02` | `02_MIDDLEWARES_SECURITY_ERROR_HANDLING.md` | JWT + DB status check (`protect`), RBAC (`authorize`), 5 luồng Upload (`multer`), IDOR, `BR-03` khóa login, `BR-22` chặn xóa vật lý, chuẩn hóa lỗi | `src/middlewares/auth.middleware.js`, `src/middlewares/upload.middleware.js`, `src/routes/pet.routes.js` (`L13-37`), `server.js` (`L61-70`), `tests/authorize.test.js` |
-| `03` | `03_INTEGRATIONS_AND_BACKGROUND_JOBS.md` | Cloudinary (upload & dọn ảnh mồ côi), VNPay HMAC-SHA512, PayOS HMAC-SHA256, Gemini/Groq failover, Nodemailer (3 luồng), `pdfmake`, Cron Job `JOB-01` & catch-up | `src/config/cloudinary.js`, `src/utils/vnpay.js`, `src/utils/payos.js`, `src/utils/gemini.js`, `src/jobs/index.js`, `src/jobs/flagOverdueAppointments.job.js`, `tests/flagOverdueJob.test.js` |
+| `01` | `01_DATABASE_MODELS_INDEXES_TRANSACTIONS.md` | Toàn bộ **19 Schema**, quan hệ ERD, Unique Partial Index, Compound Index, `runWithTransaction` + fallback rollback, Seed & Demo Snapshot | `src/config/db.js`, 19 file `src/models/*.js`, `src/utils/transaction.js`, `src/seeds/seed.js`, `src/seeds/demoBackup.js` |
+| `02` | `02_MIDDLEWARES_SECURITY_ERROR_HANDLING.md` | JWT + DB status check (`protect`), RBAC (`authorize`), 5 luồng Upload (`multer`), IDOR, `BR-03` khóa login, `BR-22` chặn xóa vật lý, chuẩn hóa lỗi | `src/middlewares/auth.middleware.js`, `src/middlewares/upload.middleware.js`, `src/routes/pet.routes.js` (`L13-37`), `server.js` (`L62-72`), `tests/authorize.test.js` |
+| `03` | `03_INTEGRATIONS_AND_BACKGROUND_JOBS.md` | Tóm tắt nhanh 6 tích hợp ngoài & `JOB-01` (quá hạn 30 phút) — chi tiết sâu xem thư mục `third-party/` | `src/config/cloudinary.js`, `src/utils/{vnpay,payos,gemini}.js`, `src/jobs/*`, `tests/flagOverdueJob.test.js` |
 
-### B. Nhóm Nghiệp Vụ / Route Độc Lập (21 file: `04` → `24`)
+### B. Nhóm Nghiệp Vụ / Route Độc Lập (22 file: `04` → `25`)
 
 | # | File tài liệu | Route Prefix | File mã nguồn (`src/`) & Test (`tests/`) |
 | :-: | :--- | :--- | :--- |
-| `04` | `04_AUTH.md` | `/api/auth` | `auth.{routes,controller,service,validator}.js` · `tests/auth.test.js`, `tests/services/auth.service.test.js` |
-| `05` | `05_USER_PROFILE_OTP_STAFF.md` | `/api/users` | `user.{routes,controller,service,validator}.js` · `tests/user.test.js`, `tests/services/user.service.test.js` |
+| `04` | `04_AUTH.md` | `/api/auth` | `auth.{routes,controller,service,validator}.js` · `tests/auth.test.js`, `tests/services/auth.service.test.js`, `tests/validators/auth.validator.test.js` |
+| `05` | `05_USER_PROFILE_OTP_STAFF.md` | `/api/users` | `user.{routes,controller,service,validator}.js` (gồm **Staff Workload 2 lớp cho cả Vet & Groomer**) · `tests/user.test.js`, `tests/services/user.service.test.js`, `tests/validators/user.validator.test.js`, `tests/roomAndQueue.test.js` |
 | `06` | `06_ADMIN_USER_MANAGEMENT.md` | `/api/admin/users` | `admin.{routes,controller,service,validator}.js` · `tests/admin.test.js`, `tests/services/admin.service.test.js` |
-| `07` | `07_PET_MANAGEMENT.md` | `/api/pets` *(CRUD)* | `pet.{routes,controller,service,validator}.js` · `tests/services/pet.service.test.js` |
+| `07` | `07_PET_MANAGEMENT.md` | `/api/pets` *(CRUD)* | `pet.{routes,controller,service,validator}.js` · `tests/services/pet.service.test.js`, `tests/validators/pet.validator.test.js` |
 | `08` | `08_UNIFIED_PET_TIMELINE.md` | `/api/pets/:petId/timeline` | `pet.routes.js` (`L47`), `petTimeline.{controller,service,validator}.js` · `tests/petTimeline.test.js` |
-| `09` | `09_SERVICE_CATALOG.md` | `/api/services` | `service.{routes,controller,service,validator}.js` · `tests/service.test.js`, `tests/services/service.service.test.js` |
+| `09` | `09_SERVICE_CATALOG.md` | `/api/services` | `service.{routes,controller,service,validator}.js` (gồm `defaultRoomId`) · `tests/service.test.js`, `tests/services/service.service.test.js` |
 | `10` | `10_PRODUCT_CATALOG.md` | `/api/products` | `product.{routes,controller,service,validator}.js` · `tests/services/product.service.test.js` |
-| `11` | `11_CAGE_MANAGEMENT.md` | `/api/cages` | `cage.{routes,controller,service,validator}.js` · `tests/services/cage.service.test.js` |
+| `11` | `11_CAGE_MANAGEMENT.md` | `/api/cages` | `cage.{routes,controller,service,validator}.js` (gồm `/layout` 2 khu, khóa `status`, xóa mềm `Deleted`) · `tests/cage.test.js`, `tests/services/cage.service.test.js` |
 | `12` | `12_CAGE_ASSIGNMENT.md` | `/api/cage-assignments` | `cageAssignment.{routes,controller,service,validator}.js` · `tests/services/cageAssignment.service.test.js` |
 | `13` | `13_STAFF_SCHEDULE_BLACKLIST.md` | `/api/staff-schedules` | `staffSchedule.{routes,controller,service,validator}.js` · `tests/staffSchedule.test.js` |
-| `14` | `14_APPOINTMENT_ORDER_ONLINE_CHECKIN.md` | `/api/appointment-orders` | `appointmentOrder.{routes,controller,service,validator}.js` · `tests/appointmentOrder.test.js`, `tests/services/appointmentOrder.service.test.js` |
+| `14` | `14_APPOINTMENT_ORDER_ONLINE_CHECKIN.md` | `/api/appointment-orders` | `appointmentOrder.{routes,controller,service,validator}.js` (gồm `reschedule`, `GET /me` cả Walk-in, `flag-overdue` 30m) · `tests/appointmentOrder.test.js`, `tests/services/appointmentOrder.service.test.js`, `tests/validators/appointmentOrder.validator.test.js` |
 | `15` | `15_WALK_IN_RECEPTION.md` | `/api/appointment-orders/walk-in` | `walkIn.{routes,controller,service,validator}.js` · `tests/walkIn.test.js` |
-| `16` | `16_APPOINTMENT_SERVICE_QUEUE_GROOMING.md` | `/api/appointment-services` | `appointmentService.{routes,controller,service,validator}.js` · `tests/services/appointmentService.service.test.js` |
-| `17` | `17_MEDICAL_RECORD_SOAP.md` | `/api/medical-records` | `medicalRecord.{routes,controller,service,validator}.js` · `tests/medicalRecord.test.js` |
-| `18` | `18_SUBTASK_REQUEST_PARACLINICAL.md` | `/api/subtask-requests` | `subtaskRequest.{routes,controller,service,validator}.js` · `tests/subtaskRequest.test.js` |
-| `19` | `19_INPATIENT_RECORD_DAILY_LOGS.md` | `/api/inpatient-records` | `inpatientRecord.{routes,controller,service,validator}.js` · *(chưa có file test riêng — cần lưu ý)* |
+| `16` | `16_APPOINTMENT_SERVICE_QUEUE_GROOMING.md` | `/api/appointment-services` | `appointmentService.{routes,controller,service,validator}.js` (gồm Lễ tân `POST /` thêm dịch vụ) · `tests/appointmentServiceReception.test.js`, `tests/services/appointmentService.service.test.js`, `tests/validators/appointmentService.validator.test.js` |
+| `17` | `17_MEDICAL_RECORD_SOAP.md` | `/api/medical-records` | `medicalRecord.{routes,controller,service,validator}.js` · `tests/medicalRecord.test.js`, `tests/validators/medicalRecord.validator.test.js` |
+| `18` | `18_SUBTASK_REQUEST_PARACLINICAL.md` | `/api/subtask-requests` | `subtaskRequest.{routes,controller,service,validator}.js` (**Shared Room Queue & Atomic Claim**) · `tests/subtaskRequest.test.js`, `tests/roomAndQueue.test.js` |
+| `19` | `19_INPATIENT_RECORD_DAILY_LOGS.md` | `/api/inpatient-records` | `inpatientRecord.{routes,controller,service,validator}.js` · *(test gián tiếp qua `petTimeline.test.js` & `invoice.test.js`)* |
 | `20` | `20_INVOICE_PAYMENT_PDF.md` | `/api/invoices` | `invoice.{routes,controller,service,validator}.js`, `vnpay.js`, `payos.js` · `tests/invoice.test.js` |
 | `21` | `21_REPORTS_AND_ANALYTICS.md` | `/api/reports` | `report.{routes,controller,service,validator}.js` · `tests/report.test.js` |
 | `22` | `22_COMMUNITY_POSTS_AND_INTERACTIONS.md` | `/api/community-posts` | `communityPost.{routes,controller,service,validator}.js`, `communityInteraction.{controller,service,validator}.js` · `tests/communityPost.test.js` |
 | `23` | `23_ADMIN_COMMUNITY_MODERATION.md` | `/api/admin/community` | `communityModeration.{routes,controller,service,validator}.js` · `tests/communityPost.test.js` |
 | `24` | `24_AI_HEALTH_ASSESSMENT.md` | `/api/ai-assessments` | `aiAssessment.{routes,controller,service,validator}.js`, `gemini.js` · `tests/aiAssessment.test.js` |
+| `25` | `25_ROOM_MANAGEMENT.md` | `/api/rooms` | `room.{routes,controller,service,validator}.js` (`staffIds`, `serviceIds`, bỏ `roomType`) · `tests/roomAndQueue.test.js` |
 
-> **Kiểm chứng độ phủ 100%:** `server.js` (1) + `src/config/` (2) + `src/models/` (18) + `src/middlewares/` (2) + `src/utils/` (4 JS) + `src/jobs/` (2 JS) + `src/seeds/` (1) + `src/routes/` (20) + `src/controllers/` (22) + `src/services/` (22) + `src/validators/` (22) = **116/116 file `.js`** và **26/26 file test**. *(2 file rỗng `src/jobs/.gitkeep`, `src/utils/.gitkeep` không chứa code).*
+### C. Bộ Tài Liệu Chuyên Sâu Dịch Vụ Bên Thứ 3 (`docs/defense/third-party/` — 7 file)
+
+| # | File trong `third-party/` | Nội dung chi tiết (Mọi case, HTTP status, tọa độ code, Q&A) |
+| :-: | :--- | :--- |
+| `00` | `third-party/00_TONG_QUAN_THIRD_PARTY_SERVICES.md` | Bản đồ kiến trúc 6 dịch vụ ngoài, `.env` matrix, 4 chiến lược chịu lỗi, bảng HTTP `200..504`, checklist bảo mật |
+| `01` | `third-party/01_EMAIL_NODEMAILER_SMTP.md` | **Nodemailer + Gmail SMTP** — 3 luồng (OTP, BCC lịch hẹn mới, Nhập/Xuất viện), fallback dev/test, `escapeHtml`, full case |
+| `02` | `third-party/02_PAYOS_VIETQR_PAYMENT.md` | **PayOS API v2** — VietQR thật, HMAC-SHA256 + `timingSafeEqual`, 15s timeout, Webhook vs `payos-status` localhost, full case |
+| `03` | `third-party/03_VNPAY_PAYMENT_GATEWAY.md` | **VNPay v2.1.0** — UTC+7, `×100`, HMAC-SHA512, IPN (`RspCode` `00/01/02/04/97/99`) vs Return URL (`BR-17`), full case |
+| `04` | `third-party/04_CLOUDINARY_IMAGE_STORAGE.md` | **Cloudinary CDN + Multer RAM** — Fail-fast startup, 5 luồng upload, Magic Bytes, `415`, dọn ảnh mồ côi, full case |
+| `05` | `third-party/05_AI_GEMINI_AND_GROQ_FAILOVER.md` | **Google Gemini & Groq AI** — Multi-key rotation, Vision auto-switch, ngân sách `<= 30s`, chống bịa dịch vụ, mức độ tiếng Việt, full case |
+| `06` | `third-party/06_PDFMAKE_AND_NODE_CRON_JOBS.md` | **PDFMake** (Roboto tiếng Việt, snapshot bất biến, `BR-23`) & **`node-cron` `JOB-01`** (mỗi 5 phút, quá 30 phút, anti-race, retry 3×30s) |
+
+### D. Kịch bản Demo & Bộ Hỏi Đáp Hội Đồng
+- `swimlanes/` (10 file `MF-01` → `MF-08` + `MF-BONUS`): kịch bản demo end-to-end theo swimlane.
+- `HOI_DONG_QA_FULL.md`: bộ **82 câu hỏi phản biện chuyên sâu** từ cơ bản đến cực gắt kèm tọa độ code chứng minh ngay.
+
+> **Kiểm chứng độ phủ 100%:** `server.js` (1) + `src/config/` (2) + `src/models/` (19) + `src/middlewares/` (2) + `src/utils/` (4 JS) + `src/jobs/` (2 JS) + `src/seeds/` (2) + `src/routes/` (21) + `src/controllers/` (23) + `src/services/` (23) + `src/validators/` (23) = **122/122 file `.js`** và **35/35 file test (2,243 test cases PASS)**.
 
 ---
 
@@ -67,9 +84,9 @@
 
 1. **`server.js:2`** — `require('dotenv').config()` nạp `.env` đầu tiên.
 2. **`server.js:3`** — `require('./src/config/cloudinary')` kiểm tra ngay 3 biến `CLOUDINARY_*`; **thiếu là crash ngay lúc startup (fail-fast)** tại `src/config/cloudinary.js:6-8`.
-3. **`server.js:73-79`** — Kiểm tra `if (require.main === module)`:
-   - Khi chạy `npm start` / `npm run dev`: gọi `connectDB()` (`src/config/db.js:3-11`, lỗi kết nối gọi `process.exit(1)`) → `.then(() => startBackgroundJobs())` (`src/jobs/index.js:13-27`: lên lịch cron `JOB-01` lúc `23:59` VN + chạy quét bù bất đồng bộ các ngày `< hôm nay` với `maxRetries: 2`), đồng thời mở cổng `app.listen(process.env.PORT || 9999)`.
-   - Khi chạy `npm test` (Jest + Supertest): chỉ `require('../server')` lấy `app` (`server.js:81`), **không** mở port và **không** tự khởi chạy cron job.
+3. **`server.js:75-87`** — Kiểm tra `if (require.main === module)`:
+   - Khi chạy `npm start` / `npm run dev`: gọi `connectDB()` (`src/config/db.js:3-11`, lỗi kết nối gọi `process.exit(1)`) → `.then(async () => ...)` gọi `ensureDefaultRooms()` (`server.js:78-82`) đảm bảo 2 phòng mặc định → gọi `startBackgroundJobs()` (`src/jobs/index.js:13-27`: lên lịch cron `JOB-01` chạy **mỗi 5 phút** giờ VN đánh dấu quá hạn 30 phút + chạy quét bù ngay tại `now` với `maxRetries: 2`), đồng thời mở cổng `app.listen(process.env.PORT || 9999)`.
+   - Khi chạy `npm test` (Jest + Supertest): chỉ `require('../server')` lấy `app` (`server.js:89`), **không** mở port và **không** tự khởi chạy cron job.
 
 ### 3.2. Chuỗi xử lý mỗi HTTP Request
 
@@ -79,26 +96,27 @@ Client Request
   ├─► [1] CORS: server.js:32 → cors({ origin: process.env.FRONTEND_URL || 'http://localhost:3000' })
   ├─► [2] Body Parser: server.js:34 → express.json() (JSON sai cú pháp ném SyntaxError err.status=400 → nhảy thẳng bước [8])
   ├─► [3] Healthcheck: server.js:36-38 → GET / trả 200 { message: 'VCMOS API is running' }
-  ├─► [4] Router Mounting: server.js:40-58 (19 cụm mount theo thứ tự):
-  │         L40 /api/auth                  → auth.routes.js
-  │         L41 /api/users                 → user.routes.js
-  │         L42 /api/pets                  → pet.routes.js (+ /:petId/timeline)
-  │         L43 /api/admin/users           → admin.routes.js
-  │         L44 /api/services              → service.routes.js
-  │         L45 /api/products              → product.routes.js
-  │         L46 /api/appointment-orders    → appointmentOrder.routes.js (L9 lồng /walk-in → walkIn.routes.js)
-  │         L47 /api/cages                 → cage.routes.js
-  │         L48 /api/cage-assignments      → cageAssignment.routes.js
-  │         L49 /api/appointment-services  → appointmentService.routes.js
-  │         L50 /api/medical-records       → medicalRecord.routes.js
-  │         L51 /api/subtask-requests      → subtaskRequest.routes.js
-  │         L52 /api/staff-schedules       → staffSchedule.routes.js
-  │         L53 /api/inpatient-records     → inpatientRecord.routes.js
-  │         L54 /api/invoices              → invoice.routes.js
-  │         L55 /api/community-posts       → communityPost.routes.js
-  │         L56 /api/admin/community       → communityModeration.routes.js
-  │         L57 /api/reports               → report.routes.js
-  │         L58 /api/ai-assessments        → aiAssessment.routes.js
+  ├─► [4] Router Mounting: server.js:41-60 (20 cụm mount theo thứ tự):
+  │         L41 /api/auth                  → auth.routes.js
+  │         L42 /api/users                 → user.routes.js
+  │         L43 /api/pets                  → pet.routes.js (+ /:petId/timeline)
+  │         L44 /api/admin/users           → admin.routes.js
+  │         L45 /api/services              → service.routes.js
+  │         L46 /api/products              → product.routes.js
+  │         L47 /api/appointment-orders    → appointmentOrder.routes.js (L9 lồng /walk-in → walkIn.routes.js)
+  │         L48 /api/cages                 → cage.routes.js
+  │         L49 /api/cage-assignments      → cageAssignment.routes.js
+  │         L50 /api/rooms                 → room.routes.js
+  │         L51 /api/appointment-services  → appointmentService.routes.js
+  │         L52 /api/medical-records       → medicalRecord.routes.js
+  │         L53 /api/subtask-requests      → subtaskRequest.routes.js
+  │         L54 /api/staff-schedules       → staffSchedule.routes.js
+  │         L55 /api/inpatient-records     → inpatientRecord.routes.js
+  │         L56 /api/invoices              → invoice.routes.js
+  │         L57 /api/community-posts       → communityPost.routes.js
+  │         L58 /api/admin/community       → communityModeration.routes.js
+  │         L59 /api/reports               → report.routes.js
+  │         L60 /api/ai-assessments        → aiAssessment.routes.js
   │
   ├─► [5] Route-level Middlewares (đặt đúng thứ tự bảo mật):
   │         (a) protect (src/middlewares/auth.middleware.js:7-48):

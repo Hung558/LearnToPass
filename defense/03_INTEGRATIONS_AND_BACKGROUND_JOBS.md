@@ -1,6 +1,8 @@
 # 03 — Tích Hợp Bên Thứ 3 & Tiến Trình Ngầm Background Jobs (VCMOS_BE)
 
-> **Phạm vi:** Toàn bộ 6 dịch vụ tích hợp ngoài (**Cloudinary**, **VNPay**, **PayOS**, **Google Gemini & Groq AI**, **Nodemailer Gmail SMTP**, **PDFMake**) và tiến trình chạy ngầm **Cron Job `JOB-01`** tự động đánh dấu lịch hẹn quá hạn (`Overdue`).
+> **Phạm vi:** Tóm tắt nhanh toàn bộ 6 dịch vụ tích hợp ngoài (**Cloudinary**, **VNPay**, **PayOS**, **Google Gemini & Groq AI**, **Nodemailer Gmail SMTP**, **PDFMake**) và tiến trình chạy ngầm **Cron Job `JOB-01`** tự động đánh dấu lịch hẹn quá hạn (`Overdue` sau 30 phút).
+>
+> **Xem tài liệu chuyên sâu từng dịch vụ (đầy đủ mọi case `200..504`, luồng chữ ký, tọa độ code & Q&A hội đồng):** mở thư mục **`docs/defense/third-party/`** (`00` → `06`).
 
 ---
 
@@ -60,10 +62,10 @@
   - Không có key nào → ném ngay **`503`** (`MSG34`, `L572-574`).
   - Đặt mốc `deadline = startedAt + 30000ms` (`L585`). Ở mỗi lượt thử `i`, tính `remainingMs = deadline - Date.now()`. Nếu còn lượt dự phòng phía sau, chia quỹ thời gian `perAttemptTimeoutMs = Math.ceil(remainingMs / Math.min(remainingAttempts, 3))` (`L598-601`) để đảm bảo 1 key bị treo không nuốt trọn 30s, vẫn còn thời gian chuyển sang key/provider tiếp theo.
   - Nếu mọi lượt đều thất bại → ném **`504`** nếu từng gặp timeout (`sawTimeout === true`), ngược lại ném **`503`** (`L657`), đều mang thông điệp chuẩn `MSG34` (`'Dịch vụ AI đang bận. Vui lòng thử lại sau.'`).
-- **Prompt chuẩn thú y & Chuẩn hóa đầu ra (`L119-368`):**
+- **Prompt chuẩn thú y & Chuẩn hóa đầu ra (`L119-376`):**
   - System Prompt theo chuẩn **AAHA / AVMA Veterinary Teletriage** (`L126-149`), cấm chẩn đoán khẳng định và cấm kê thuốc (`BR-20`).
   - `extractJsonObject` (`L223-254`): bóc JSON trần, block ```` ```json ```` hoặc cắt `{...}` ngoài cùng.
-  - `parseAndNormalizeAiJson` (`L260-368`): chuẩn hóa `urgency` về `Routine | Monitor | Urgent`, **đối chiếu mã dịch vụ gợi ý với danh sách `activeServices` thật trong DB** (chống AI bịa dịch vụ ảo, tối đa 3 dịch vụ, `L301-344`), tạo sẵn `bookingNoteDraft` (≤500 ký tự, `L350-353`) và luôn gắn câu miễn trừ `MSG33` (`L366`).
+  - `parseAndNormalizeAiJson` (`L260-376`): chuẩn hóa `urgency` về enum `Routine | Monitor | Urgent` (để FE lọc/badge), **đối chiếu mã dịch vụ gợi ý với danh sách `activeServices` thật trong DB** (chống AI bịa dịch vụ ảo, tối đa 3 dịch vụ, `L307-350`), tạo sẵn `bookingNoteDraft` (≤500 ký tự, hiển thị mức độ bằng tiếng Việt **`Khẩn cấp` / `Cần theo dõi` / `Thông thường`** qua `URGENCY_LABELS_VI` ở `L355-361`) và luôn gắn câu miễn trừ `MSG33` (`L374`).
 
 ### 2.5. Nodemailer — 3 Luồng gửi Email Gmail SMTP
 Cả 3 luồng đều kiểm tra `if (!emailUser || !emailPass || process.env.NODE_ENV === 'test')`: ở môi trường dev chưa điền Gmail thì chỉ `console.log` (không crash), ở môi trường test thì im lặng hoàn toàn (`return false`):
@@ -78,26 +80,22 @@ Cả 3 luồng đều kiểm tra `if (!emailUser || !emailPass || process.env.NO
 
 ---
 
-## 3. Trace chi tiết Tiến trình ngầm `JOB-01` (Đánh dấu Quá hạn `Overdue`)
+## 3. Trace chi tiết Tiến trình ngầm `JOB-01` (Đánh dấu Quá hạn `Overdue` sau 30 phút)
 
-### 3.1. Cơ chế kích hoạt (`server.js:73-76`, `src/jobs/index.js:13-27`)
+### 3.1. Cơ chế kích hoạt (`server.js:75-84`, `src/jobs/index.js:13-27`)
 1. Chỉ khởi chạy khi chạy server trực tiếp (`require.main === module`), **không chạy trong Jest test**.
 2. `startBackgroundJobs()` (`jobs/index.js:13-27`):
-   - Đăng ký Cron Job chạy lúc **`23:59` hằng ngày giờ Việt Nam (`Asia/Ho_Chi_Minh`)** qua `scheduleFlagOverdueJob()` (`flagOverdueAppointments.job.js:148-174`). Cho phép ghi đè biểu thức cron qua biến môi trường `OVERDUE_JOB_CRON` (nếu sai cú pháp `cron.validate()` tự rơi về mặc định `'59 23 * * *'`, `L149-150`).
-   - **Startup Catch-up (`jobs/index.js:17-24`):** Ngay khi DB kết nối lúc server bật lên, chạy bất đồng bộ `runFlagOverdueWithRetry({ targetDate: getYesterdayStringVN(), includePastDates: true, maxRetries: 2, retryDelayMs: 5000 })` để quét bù các đơn từ **ngày hôm qua trở về trước** (phòng trường hợp server tắt lúc 23:59), **tuyệt đối không đụng vào đơn `Booked` của ngày hôm nay**.
-3. **API chạy tay cho Admin:** `POST /api/appointment-orders/flag-overdue` (`appointmentOrder.routes.js:23`, `protect` + `authorize('Admin')`).
+   - Đăng ký Cron Job chạy định kỳ **mỗi 5 phút (`*/5 * * * *`) theo giờ Việt Nam (`Asia/Ho_Chi_Minh`)** qua `scheduleFlagOverdueJob()` (`flagOverdueAppointments.job.js:250-276`). Cho phép ghi đè qua `OVERDUE_JOB_CRON` và `OVERDUE_GRACE_MINUTES` (mặc định `30` phút; nếu cron sai cú pháp tự rơi về `'*/5 * * * *'`).
+   - **Startup Catch-up (`jobs/index.js:16-24`):** Ngay khi DB kết nối lúc server bật lên, chạy bất đồng bộ `runFlagOverdueWithRetry({ now: new Date(), includePastDates: true, maxRetries: 2, retryDelayMs: 5000 })` để quét bù các đơn đã quá hạn 30 phút (và các ngày trước) trong lúc server tạm tắt mà vẫn bảo toàn các đơn hôm nay chưa tới hạn.
+3. **API chạy tay cho Admin:** `POST /api/appointment-orders/flag-overdue` (`appointmentOrder.routes.js:23`, `protect` + `authorize('Admin')`, nhận `{ date?, includePastDates?, graceMinutes? }`).
 
-### 3.2. Logic nghiệp vụ `flagOverdueAppointments` (`flagOverdueAppointments.job.js:39-107`)
-1. Validate `targetDate` đúng `YYYY-MM-DD` lịch thật (chặn ngày ảo như `2026-02-31`, `L23-27, 43-47`) → sai ném **`400`**.
-2. Quét ứng viên (`L49-58`):
-   ```js
-   { date: includePastDates ? { $lte: targetDate } : targetDate, derivedStatus: 'Booked', checkedInAt: null }
-   ```
-   → Đơn đã `CheckedIn` (kể cả dịch vụ sau bị trễ), `InProgress`, `Done`, `Cancelled`, hoặc `date > targetDate` đều bị bỏ qua (`UC-23 Alt 1a`).
-3. **Chống Race Condition với Lễ tân Check-in (`L64-75`):** Với từng đơn ứng viên, không dùng `updateMany` mù quáng mà dùng lệnh nguyên tử **`AppointmentOrder.findOneAndUpdate({ _id: order._id, derivedStatus: 'Booked', checkedInAt: null }, { $set: { derivedStatus: 'Overdue' } })`**. Nếu Lễ tân vừa Check-in đúng mili-giây trước đó, điều kiện lọc không khớp → trả `null` → tăng `skippedCount` và bỏ qua an toàn.
-4. **Quy tắc `BR-08` (`L77-82`):** Chỉ đánh dấu `Overdue` cho **dịch vụ đầu tiên (`sort: { sequenceNo: 1 }`)** còn `Booked` bằng `AppointmentService.findOneAndUpdate`. Các dịch vụ thứ 2, 3 giữ nguyên `Booked`; đơn **không bị hủy** (`cancelReason: null`).
-5. **Retry theo SRS 6.1 (`runFlagOverdueWithRetry`, `L112-143`):** Khi DB gián đoạn, thử lại tối đa **3 lần**, mỗi lần cách nhau **30 giây** (`DEFAULT_RETRY_DELAY_MS = 30000`). Thất bại đủ 3 lần thì ghi log `[JOB-01 Overdue][CRITICAL]` và catch trong cron callback (`L160-162`) để không làm sập Express server.
-6. **Kiểm chứng test (`tests/flagOverdueJob.test.js:82-349`):** Đã phủ đủ 6 kịch bản: `BR-08` chỉ dịch vụ #1, lọc bỏ tương lai/CheckedIn/Done/Cancelled, giả lập race condition check-in, retry 3 lần khi `MongoNetworkError`, đăng ký & dừng cron sạch sẽ, và API chạy tay (`401`/`403`/`400`/`200` + đồng bộ Pet Timeline & Reports).
+### 3.2. Logic nghiệp vụ `flagOverdueAppointments` (`flagOverdueAppointments.job.js:87-207`)
+1. Validate `now`, `targetDate` đúng `YYYY-MM-DD` lịch thật (`L94-106`) → sai ném **`400`**.
+2. Quét ứng viên (`L110-119`): `{ date: includePastDates ? { $lte: effectiveTargetDate } : effectiveTargetDate, derivedStatus: 'Booked', checkedInAt: null }`. Nếu đơn hôm nay thiếu `slotStart`, tải hàng loạt `scheduledStart` dịch vụ đầu tiên bằng 1 query `$in` (`L122-142`) tránh N+1.
+3. Kiểm tra mốc 30 phút (`isOrderOverdueAt`, `L60-75`): đơn ngày trước chắc chắn quá hạn; đơn ngày hôm nay quá hạn khi `now >= scheduledDateTimeVN + graceMinutes`; đơn tương lai bỏ qua.
+4. **Chống Race Condition với Lễ tân Check-in (`L162-172`):** Dùng lệnh nguyên tử `AppointmentOrder.findOneAndUpdate({ _id: order._id, derivedStatus: 'Booked', checkedInAt: null }, { $set: { derivedStatus: 'Overdue' } })`. Lễ tân vừa check-in trước đó → trả `null` → bỏ qua an toàn.
+5. **Quy tắc `BR-08` (`L174-180`):** Chỉ đánh dấu `Overdue` cho **dịch vụ đầu tiên (`sort: { sequenceNo: 1 }`)** còn `Booked`; không hủy đơn.
+6. **Retry theo SRS 6.1 (`runFlagOverdueWithRetry`, `L212-245`):** Thử lại tối đa **3 lần**, mỗi lần cách nhau **30 giây** (`DEFAULT_RETRY_DELAY_MS = 30000`), catch trong cron callback để không làm sập Express.
 
 ---
 

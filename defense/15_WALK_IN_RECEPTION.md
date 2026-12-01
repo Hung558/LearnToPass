@@ -30,14 +30,14 @@
 
 ### 2.2. `POST /api/appointment-orders/walk-in` — Đăng ký khám vãng lai 1 chạm (`UC-19`, `UC-21`, `BR-04`)
 - **Quyền:** Chỉ `Receptionist` — `walkIn.routes.js:13`.
-- **Body:** `{ phone*, fullName? (bắt buộc nếu khách mới), email?, petId? XOR petInfo?, date? (mặc định hôm nay VN), note?, intake? ({ symptoms*, initialCondition* }), services*: [{ serviceId*, assignedStaffId?, isEmergency? }], cageId?, requiresIsolation? }`.
-- **Luồng 2 pha an toàn (`walkIn.service.js:188-452`):**
-  - **Pha 1 — Kiểm tra toàn bộ điều kiện trước khi ghi bất kỳ bản ghi nào (`L203-342`):**
-    1. Kiểm tra tất cả `services` tồn tại (`404`) và `Active` (`400`) (`L204-216`).
-    2. Nếu có `assignedStaffId`: kiểm tra nhân sự tồn tại (`404`), là `Veterinarian|Groomer` (`400`), `Active` (`400`), khớp `requiredRole` của dịch vụ (`400`), và **không có lịch báo bận trong ca hiện tại** qua `findStaffBusyBlock` (`409`, `L251-262`).
-    3. Nếu có `cageId`: kiểm tra chuồng tồn tại (`404`), đang `Available` (`409`) (`L268-276`).
-    4. Kiểm tra khách & thú cưng (`L279-327`):
-       - Khách cũ: chặn nhân sự nội bộ (`409`), chặn `Locked` (`403`); nếu dùng `petId` thì kiểm tra đúng chủ (`404`), chưa `Deleted` (`400`), và **chống trùng đơn chưa hủy trong cùng ngày** (`409`, `L302-309`).
+- **Body:** `{ phone*, fullName? (bắt buộc nếu khách mới), email?, petId? XOR petInfo?, date? (mặc định hôm nay VN), note?, services*: [{ serviceId*, assignedStaffId?, isEmergency? }], cageId?, requiresIsolation? }` *(đã bỏ `intake` — dùng `note` thống nhất toàn hệ thống)*.
+- **Luồng 2 pha an toàn (`walkIn.service.js`):**
+  - **Pha 1 — Kiểm tra toàn bộ điều kiện trước khi ghi bất kỳ bản ghi nào:**
+    1. Kiểm tra tất cả `services` tồn tại (`404`) và `Active` (`400`).
+    2. Nếu có `assignedStaffId`: kiểm tra nhân sự tồn tại (`404`), là `Veterinarian|Groomer` (`400`), `Active` (`400`), khớp `requiredRole` của dịch vụ (`400`), và **không có lịch báo bận trong ca hiện tại** qua `findStaffBusyBlock` (`409`).
+    3. Nếu có `cageId`: kiểm tra chuồng tồn tại (`404`), đang `Available` (`409`).
+    4. Kiểm tra khách & thú cưng:
+       - Khách cũ: chặn nhân sự nội bộ (`409`), chặn `Locked` (`403`); nếu dùng `petId` thì kiểm tra đúng chủ (`404`), chưa `Deleted` (`400`), và **chống trùng đơn đang hoạt động trong cùng ngày** (`derivedStatus: { $nin: ['Cancelled', 'Done', 'Overdue'] }` → cho phép khách quay lại khám Walk-in trong ngày nếu đơn cũ đã `Done`, `Cancelled` hoặc `Overdue`; trùng trả **`409`**).
        - Khách mới: không được truyền `petId` (`400`), bắt buộc `fullName` (`400`), email không trùng ai (`409`).
     5. Kiểm tra tải trọng & cách ly chuồng `BR-11` qua `canCageAccommodatePet` (`400`, `L330-342`).
   - **Pha 2 — Ghi đa bảng trong `runWithTransaction` (`L345-451`):**

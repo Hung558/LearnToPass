@@ -26,11 +26,12 @@
   - Gọi `createOnlineAppointment` → tạo tuần tự từng `AppointmentService` (không song song để không đụng `sequenceNo`, `L169-188`).
   - **Nếu tạo dịch vụ con lỗi → tự xóa sạch `AppointmentService` + `AppointmentOrder` vừa tạo (`L189-196`)**. Trả **`201`**.
 
-### 2.2. `GET /api/appointment-services?orderId=...` & `PATCH /:id/assign-staff` — Điều phối (`Receptionist` / `Admin`)
-- `GET /` (`Receptionist`, `Admin`, `L207-219`): lấy danh sách dịch vụ của 1 đơn sắp theo `sequenceNo: 1`.
-- `PATCH /:id/assign-staff` (`Receptionist`, `L227-270`):
+### 2.2. `POST /api/appointment-services`, `GET /?orderId=...` & `PATCH /:id/assign-staff` — Điều phối tại quầy (`Receptionist` / `Admin`)
+- **`POST /api/appointment-services`** (`Receptionist`): Lễ tân **thêm dịch vụ phát sinh** vào đơn của thú cưng đang ở phòng khám (`CheckedIn`, `InProgress` hoặc `WaitOwner`). Dịch vụ mới tạo ở trạng thái `Booked` (tự tăng `sequenceNo`); nếu đơn đang `WaitOwner` thì tự chuyển ngược về `InProgress` để tiếp tục luồng thực hiện → **`201`** (`tests/appointmentServiceReception.test.js`).
+- `GET /` (`Receptionist`, `Admin`): lấy danh sách dịch vụ của 1 đơn sắp theo `sequenceNo: 1`.
+- `PATCH /:id/assign-staff` (`Receptionist`):
   - Validator kiểm tra nhân sự `Active`, đúng `requiredRole`, không báo bận trên `StaffSchedule`.
-  - Tính `nextQueueNo = max(queueNo) + 1` của nhân sự (`L234-242`). Nếu đơn đã `CheckedIn` hoặc `InProgress` → tự chuyển dịch vụ sang **`Waiting` + `enqueueAt: now`** (`L251-254`). Trả **`200`**.
+  - Tính `nextQueueNo = max(queueNo) + 1` của nhân sự. Nếu đơn đã `CheckedIn`, `InProgress` hoặc `WaitOwner` → tự chuyển dịch vụ sang **`Waiting` + `enqueueAt: now`** → **`200`**.
 
 ### 2.3. `GET /my-queue`, `PATCH /:id/start`, `PATCH /:id/complete` — Hàng đợi & Thực hiện
 - **`GET /my-queue?status=...`** (`Veterinarian`, `Groomer`, `L283-299`): lấy ca được giao cho `req.user.id`, sắp **`{ isEmergency: -1, queueNo: 1, enqueueAt: 1 }`** (`L292` — **cấp cứu luôn nhảy lên đầu hàng đợi**).

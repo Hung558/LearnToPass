@@ -25,11 +25,11 @@
 - `GET /:id/comments` (`interaction.service.js:113-164`): kiểm tra bài `Published` (`404`), phân trang bình luận gốc mới nhất trước, dùng **1 query `$in: rootIds`** gom toàn bộ reply cấp 1 (xếp cũ → mới) tránh N+1.
 
 ### 2.2. Nhóm Chia sẻ Hành trình Tự động ẩn dữ liệu nhạy cảm (`UC-49`, `BR-18` — `PetOwner`)
-- `GET /timeline-share/preview?petId=...` (`post.service.js:254-257`) & `POST /timeline-share` (`L262-281`):
-  1. Gọi `getShareablePetHistory` (`petTimeline.service.js:470-540`): kiểm tra thú cưng thuộc `PetOwner` (`403` nếu khác chủ, `404` nếu không tồn tại/đã xóa), chỉ đọc tối đa 50 đơn `Done` và dịch vụ `Done` (tuyệt đối không đọc SOAP, đơn thuốc, hóa đơn, `note`/`intake`).
-  2. Lớp bảo vệ thứ 2 `toShareableMilestone` (`L207-223`) dựng object mới chỉ chứa `date`, `title` (tên dịch vụ), `imageUrl` (ảnh Grooming `afterPhotoUrl || beforePhotoUrl`).
-  3. Nếu truyền `orderIds` có đơn chưa `Done`/không thuộc pet → **`400`** (`L240-244`); thú cưng chưa có đơn `Done` nào → **`400`** (`L265-269`).
-  4. Tạo bài `postType: 'TimelineShare'`, ép **`status: 'PendingReview'`** (`L277`) → **`201`**.
+- `GET /timeline-share/preview?petId=...` & `POST /timeline-share` (gắn middleware `uploadTimelineSharePhotos` ở `upload.middleware.js:130-135` — nhận cả `application/json` lẫn `multipart/form-data` kèm `image` + tối đa 10 ảnh `timelineImages` map theo `milestoneImages[] = { orderId, imageIndex }` đẩy lên Cloudinary):
+  1. Gọi `getShareablePetHistory` (`petTimeline.service.js`): kiểm tra thú cưng thuộc `PetOwner` (`403` nếu khác chủ, `404` nếu không tồn tại/đã xóa), chỉ đọc tối đa 50 đơn `Done` và dịch vụ `Done` (tuyệt đối không đọc SOAP, đơn thuốc, hóa đơn, `note`).
+  2. Lớp bảo vệ thứ 2 `toShareableMilestone` dựng object mới chỉ chứa `date`, `title` (tên dịch vụ), `imageUrl` (ưu tiên ảnh chủ nuôi upload mới lên Cloudinary, nếu không có thì dùng ảnh Grooming `afterPhotoUrl || beforePhotoUrl`).
+  3. Nếu truyền `orderIds` có đơn chưa `Done`/không thuộc pet → **`400`**; thú cưng chưa có đơn `Done` nào → **`400`**.
+  4. Tạo bài `postType: 'TimelineShare'`, ép **`status: 'PendingReview'`** → **`201`**.
 
 ### 2.3. Nhóm CRUD Bài viết cá nhân (`PetOwner`)
 - `POST /` & `PUT /:id` (`uploadCommunityPostPhotos` bắt buộc `multipart/form-data`, gửi JSON bị **`415`** ở `upload.middleware.js:117`):

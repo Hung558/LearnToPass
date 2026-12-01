@@ -26,11 +26,12 @@
 
 ### 2.2. `POST /api/services` — Admin tạo dịch vụ mới (`UC-66`)
 - **Quyền:** `Admin` — `service.routes.js:12`.
-- **Body:** `{ name* (3–100), category* (5 loại), defaultDuration* (5–480 nguyên), basePrice* (>=0), description? (≤500), status?, requiredRole? }`.
-- **Luồng (`service.service.js:81-128`):**
-  1. Check trùng tên trong cùng `category` không phân biệt hoa/thường bằng `new RegExp('^' + escapedName + '$', 'i')` (`L86-94`) → trùng trả **`409`**.
-  2. Vòng lặp 5 lần sinh mã `SRV-XXXXXX` (`L96-125`). Nếu không truyền `requiredRole`, Model `Service.js:16-18` tự gán `Grooming → Groomer`, còn lại `Veterinarian`.
-  3. Bắt Mongo `11000`: trùng `code` thì retry, trùng `{ category, name }` thì trả **`409`**, hết 5 lần trả **`500`**. Trả **`201`** `{ service }`.
+- **Body:** `{ name* (3–100), category* (5 loại), defaultDuration* (5–480 nguyên), basePrice* (>=0), description? (≤500), status?, requiredRole?, defaultRoomId? (ObjectId hoặc null) }`.
+- **Luồng (`service.service.js`):**
+  1. Check trùng tên trong cùng `category` không phân biệt hoa/thường bằng `new RegExp('^' + escapedName + '$', 'i')` → trùng trả **`409`**.
+  2. Nếu truyền `defaultRoomId`: kiểm tra phòng tồn tại (`404`) và đang `Active`; nếu bỏ trống và `category` là `Grooming` hoặc `Paraclinical` → tự gắn phòng mặc định tương ứng.
+  3. Vòng lặp 5 lần sinh mã `SRV-XXXXXX`. Nếu không truyền `requiredRole`, Model `Service.js` tự gán `Grooming → Groomer`, còn lại `Veterinarian`.
+  4. Bắt Mongo `11000`: trùng `code` thì retry, trùng `{ category, name }` thì trả **`409`**, hết 5 lần trả **`500`**. Trả **`201`** `{ service }`.
 
 ### 2.3. `PUT /api/services/:id` — Admin cập nhật dịch vụ (không cho đổi `code`)
 - **Luồng (`service.service.js:131-184`):** Validate như `create` → check ObjectId (`400`) → tìm dịch vụ hiện tại (`404`) → check trùng tên với dịch vụ khác (`_id: { $ne: serviceId }`, `409`) → nếu đổi `category` mà không truyền `requiredRole` thì tự tính lại `requiredRole` (`L168-170`) → cập nhật và trả **`200`** `{ service }`.

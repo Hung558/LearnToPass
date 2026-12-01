@@ -1,6 +1,6 @@
-# 01 — Cơ Sở Dữ Liệu, 18 Models, Indexes, Transactions & Seed (VCMOS_BE)
+# 01 — Cơ Sở Dữ Liệu, 19 Models, Indexes, Transactions & Seed (VCMOS_BE)
 
-> **Phạm vi:** Tầng dữ liệu MongoDB/Mongoose 9 của toàn bộ hệ thống VCMOS_BE. Tra cứu nhanh Schema, quan hệ ERD, toàn bộ Index, cơ chế Transaction + Fallback Rollback và Script Seed.
+> **Phạm vi:** Tầng dữ liệu MongoDB/Mongoose 9 của toàn bộ hệ thống VCMOS_BE. Tra cứu nhanh Schema, quan hệ ERD, toàn bộ Index, cơ chế Transaction + Fallback Rollback và Script Seed/Backup Demo.
 
 ---
 
@@ -10,9 +10,9 @@
 | :--- | :--- | :--- |
 | **Config DB** | `src/config/db.js` (`L1-13`) | Kết nối MongoDB qua `process.env.MONGO_URI`, fail-fast `process.exit(1)` khi lỗi |
 | **Transaction** | `src/utils/transaction.js` (`L1-40`) | Nhận diện Replica Set/Atlas vs Standalone local, bọc `session.withTransaction()` |
-| **Models (18)** | `src/models/User.js` → `AiAssessment.js` | 18 Mongoose Schema ánh xạ 18 collection đặt tên `snake_case` |
-| **Seed** | `src/seeds/seed.js` (`L1-138`) | Khởi tạo dữ liệu mẫu cho 17/18 collection, có chốt an toàn `--force` |
-| **Transaction Callers** | `src/services/appointmentOrder.service.js:935`, `src/services/walkIn.service.js:345`, `src/services/invoice.service.js:592` | 3 luồng ghi đa bảng dùng `runWithTransaction` |
+| **Models (19)** | `src/models/User.js` → `Room.js` → `AiAssessment.js` | 19 Mongoose Schema ánh xạ 19 collection đặt tên `snake_case` |
+| **Seed & Demo Snapshot** | `src/seeds/seed.js`, `src/seeds/demoBackup.js` | `npm run seed` khởi tạo dữ liệu mẫu (`--force` reset); `npm run demo:backup` / `npm run demo:restore` sao lưu & khôi phục snapshot demo |
+| **Transaction Callers** | `src/services/appointmentOrder.service.js`, `src/services/walkIn.service.js`, `src/services/invoice.service.js` | 3 luồng ghi đa bảng dùng `runWithTransaction` |
 
 ---
 
@@ -29,15 +29,15 @@
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | `User` (`User.js:1-29`) | `users` | — | `passwordHash`, `emailOtpHash`, `emailOtpExpiresAt` đều có **`select: false`** (`L10-12`); `failedLoginAttempts`, `lockUntil` (`L19-20` cho `BR-03`) |
 | 2 | `Pet` (`Pet.js:1-23`) | `pets` | `ownerId → User` | Soft delete qua `status: 'Active' \| 'Deleted'` (`L15`) |
-| 3 | `Service` (`Service.js:1-31`) | `services` | — | `requiredRole` có **dynamic default function** (`L16-18`): `Grooming → 'Groomer'`, còn lại `'Veterinarian'` |
+| 3 | `Service` (`Service.js`) | `services` | `defaultRoomId → Room` | `requiredRole` có **dynamic default function**: `Grooming → 'Groomer'`, còn lại `'Veterinarian'`; `defaultRoomId` định tuyến phòng mặc định |
 | 4 | `Product` (`Product.js:1-18`) | `products` | — | `category`: `Medicine \| Vaccine \| Retail`; `status`: `Active \| Inactive` |
 | 5 | `StaffSchedule` (`StaffSchedule.js:1-21`) | `staff_schedules` | `staffId`, `createdBy → User` | Mô hình **Blacklist**: chỉ tạo record khi nhân sự **báo bận** theo `(staffId, date, shift)` (`MORNING \| AFTERNOON \| EVENING`) |
-| 6 | `Cage` (`Cage.js:1-16`) | `cages` | — | `size`: `S \| M \| L \| XL`, `zone`: `Holding \| InpatientWard`, `isIsolated`, `status`: `Available \| Occupied` |
+| 6 | `Cage` (`Cage.js`) | `cages` | — | `size`: `S \| M \| L \| XL`, `zone`: `Holding \| InpatientWard`, `gridRow`, `gridCol`, `maxWeightKg`, `isIsolated`, `status`: `Available \| Occupied \| Deleted`, `deletedAt` |
 | 7 | `CageAssignment` (`CageAssignment.js:1-22`) | `cage_assignments` | `cageId → Cage`, `orderId → AppointmentOrder`, `assignedById → User` | `releasedAt: null` đánh dấu chuồng đang được giữ (`L9`) |
-| 8 | `AppointmentOrder` (`AppointmentOrder.js:1-46`) | `appointment_orders` | `petId → Pet`, `ownerId → User`, `reservedCageId → Cage`, `cancelledBy → User` | Subdoc `intakeSchema` (`L4-12`, `_id: false`); `date` dạng chuỗi `YYYY-MM-DD` (`L19`) |
+| 8 | `AppointmentOrder` (`AppointmentOrder.js`) | `appointment_orders` | `petId → Pet`, `ownerId → User`, `reservedCageId → Cage`, `cancelledBy → User` | `date` dạng chuỗi `YYYY-MM-DD`, `slotStart`, `slotEnd`, `checkedInAt`, `endedAt` (gán khi thanh toán xong), `note` *(đã bỏ `intake`)* |
 | 9 | `AppointmentService` (`AppointmentService.js:1-46`) | `appointment_services` | `orderId → AppointmentOrder`, `serviceId → Service`, `preferredStaffId`, `assignedStaffId`, `cancelledBy → User` | Subdoc `groomingNoteSchema` (`L3-13`, `_id: false`); `queueNo`, `enqueueAt`, `dequeueAt`, `isEmergency` |
 | 10 | `MedicalRecord` (`MedicalRecord.js:1-36`) | `medical_records` | `appointmentServiceId → AppointmentService` (`unique`), `petId → Pet` | Subdoc `prescriptionSchema` (`L3-11`) lưu snapshot `productNameSnapshot`, `unitSnapshot`; `status: Draft \| Finalized` |
-| 11 | `SubtaskRequest` (`SubtaskRequest.js:1-23`) | `subtask_requests` | `appointmentServiceId → AppointmentService`, `serviceId → Service`, `requestedById`, `assignedStaffId → User` | `status: Pending \| InProgress \| Completed`, `resultText`, `resultImageUrl`, `completedAt` |
+| 11 | `SubtaskRequest` (`SubtaskRequest.js`) | `subtask_requests` | `appointmentServiceId → AppointmentService`, `serviceId → Service`, `roomId → Room`, `requestedById`, `assignedStaffId → User` | Unique `code` (`SUB-XXXXXX`), `roomId`, `assignedStaffId: null` khi mới tạo `Pending`, `claimedAt`, `status: Pending \| InProgress \| Completed`, `resultText`, `resultImageUrl`, `completedAt` |
 | 12 | `InpatientRecord` (`InpatientRecord.js:1-34`) | `inpatient_records` | `petId → Pet`, `orderId → AppointmentOrder`, `attendingVetId → User`, `cageId → Cage` | Subdoc mảng `dailyLogs` (`dailyLogSchema` `L3-9`: `date`, `recordedById`, `observations`, `notes`); `status: Admitted \| Discharged` |
 | 13 | `Invoice` (`Invoice.js:1-54`) | `invoices` | `orderId → AppointmentOrder`, `inpatientRecordId → InpatientRecord`, `issuedById → User` | Subdoc mảng `items` (`invoiceItemSchema` `L3-10`: `type: Service \| Product \| InpatientDay`, lưu snapshot tên & đơn giá); `vnpayTxnRef`, `payosOrderCode`, `payosPaymentLinkId` |
 | 14 | `CommunityPost` (`CommunityPost.js:1-33`) | `community_posts` | `authorId → User`, `petId → Pet` | Subdoc mảng `timelineItems` (`L3-7`); denormalized counters `likeCount`, `commentCount` (`L23-24`, `min: 0`) |
@@ -45,6 +45,7 @@
 | 16 | `PostComment` (`PostComment.js:1-17`) | `post_comments` | `postId → CommunityPost`, `authorId → User`, `parentCommentId → PostComment` | Hỗ trợ reply 1 cấp (`parentCommentId: null` là gốc); soft delete `Published \| Deleted \| Hidden` |
 | 17 | `ContentReport` (`ContentReport.js:1-26`) | `content_reports` | `reporterId`, `resolvedById → User`, `targetId` (dynamic `ref`) | **Dynamic `ref` function** (`L13`): `doc.targetType === 'Post' ? 'CommunityPost' : 'PostComment'` |
 | 18 | `AiAssessment` (`AiAssessment.js:1-87`) | `ai_assessments` | `petId → Pet`, `ownerId → User`, `recommendedServices.serviceId → Service` | **Tách biệt hoàn toàn với `MedicalRecord` (`BR-20`)**; lưu 3 subdoc `_id: false`: `petSnapshot`, `recommendedServices`, `clinicalContextSummary`; `aiProvider: gemini \| groq` |
+| 19 | `Room` (`Room.js:1-43`) | `rooms` | `staffIds[] → User`, `serviceIds[] → Service` | Unique `code` (`RM-XXXXXX`), unique `name`, `allowedRole: Groomer \| Veterinarian \| null`, `staffIds[]`, `serviceIds[]`, `status: Active \| Inactive` |
 
 > **Lưu ý về Pre-save Hook & Virtual:** Toàn bộ 18 model **không dùng pre-save hook hay Mongoose virtual** nào — mọi logic tính toán/băm mật khẩu/sinh mã đều viết tường minh ở tầng `services/` để dễ đọc và tránh tác dụng phụ ẩn. Model duy nhất có logic nội tại là `Service.js:16-18` (`defaultRequiredRole`) và `ContentReport.js:13` (dynamic `ref`).
 
@@ -60,6 +61,8 @@
 | Collection | Tọa độ (`file:line`) | Định nghĩa Index | Tác dụng nghiệp vụ |
 | :--- | :--- | :--- | :--- |
 | `users` | `User.js:26` | `{ email: 1 }`, `unique: true`, `partial: { email: { $type: 'string' } }` | SĐT là định danh bắt buộc (`unique` tại `L7`); nhiều user không có email (`null`/`undefined`) không bị trùng, nhưng đã có email thì duy nhất |
+| `cages` | `Cage.js` | `{ label: 1 }`, `unique: true`, `partial: { status: { $in: ['Available', 'Occupied'] } }` | Nhãn chuồng duy nhất trong số chuồng đang hoạt động; khi xóa mềm (`Deleted`) nhãn được nhả để tái sử dụng mà vẫn giữ lịch sử `BR-22` |
+| `cages` | `Cage.js` | `{ zone: 1, isIsolated: 1, gridRow: 1, gridCol: 1 }`, `unique: true`, `partial: { status: { $in: ['Available', 'Occupied'] }, gridRow: { $type: 'number' }, gridCol: { $type: 'number' } }` | Không trùng tọa độ ô lưới trong cùng khu vực (nhả tọa độ khi xóa mềm) |
 | `cage_assignments` | `CageAssignment.js:15-18` | `{ cageId: 1 }`, `unique: true`, `partial: { releasedAt: { $type: 'null' } }` | **Chống double-booking chuồng ở tầng DB:** mỗi chuồng chỉ có tối đa 1 assignment đang mở (`releasedAt: null`), nhưng vẫn lưu được vô hạn lịch sử đã giải phóng |
 | `inpatient_records` | `InpatientRecord.js:28-31` | `{ petId: 1 }`, `unique: true`, `partial: { status: 'Admitted' }` | Mỗi thú cưng chỉ được có tối đa **1 đợt nội trú đang `Admitted`** cùng lúc; sau khi `Discharged` có thể nhập viện đợt mới |
 | `invoices` | `Invoice.js:33-36` | `{ orderId: 1 }`, `unique: true`, `partial: { orderId: { $type: 'objectId' } }` | 1 đơn khám chỉ lập được tối đa 1 hóa đơn (nhiều hóa đơn nội trú/bán lẻ có `orderId: null` không đụng nhau) |

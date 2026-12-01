@@ -912,3 +912,59 @@
 - **Hỏi dồn tiếp theo (Follow-up) & Cách đỡ**:
   - *Hội đồng hỏi xoáy*: "Trước khi đưa lên môi trường thật (Production Go-Live), checklist dọn dẹp 3 bước của anh là gì?"
   - *Cách trả lời*: (1) `npm uninstall exceljs moment` và chạy `npm audit`; (2) Bật cờ feature flag (hoặc gỡ hẳn route VNPay nếu phòng khám chỉ ký hợp đồng PayOS); (3) Bổ sung `helmet`, `express-rate-limit`, 404 JSON catch-all, Magic Bytes chung cho cả 5 luồng upload và bộ test `inpatientRecord.test.js`.
+
+
+---
+
+## Phần 8: Các Cập Nhật Mới Nhất & Hỏi Xoáy Chuyên Sâu Dịch Vụ Bên Thứ 3 (`Q75` → `Q82`)
+
+### Q75. [Room & Shared Queue] [Mức độ: Cực gắt] Tại sao bảng `Room` bỏ `roomType` và lưu 2 mảng `staffIds`, `serviceIds`? Cơ chế chống tranh chấp khi 2 nhân sự cùng bấm nhận 1 Sub-task (`claim`) hoạt động thế nào?
+- **Ý đồ giám khảo**: Kiểm tra thiết kế quan hệ N-N và xử lý concurrency trên hàng đợi dùng chung.
+- **Trả lời miệng (30–45 giây)**: Phòng khám có thể mở rộng thêm phòng chuyên biệt (Siêu âm, X-Quang, Spa VIP) mà 1 bác sĩ hoặc 1 dịch vụ có thể thuộc nhiều phòng, nên lưu `staffIds[]` và `serviceIds[]` trực tiếp trên `Room` (có Multikey Index) giúp Admin cấu hình 1 chạm qua `POST/PATCH /api/rooms` và nếu không dùng 2 phòng mặc định chỉ cần tắt `Inactive`. Để chống tranh chấp khi 2 nhân sự cùng bấm `POST /api/subtask-requests/:id/claim`, BE kiểm tra `canStaffAccessRoom` (`403` nếu ngoài `staffIds`) rồi chạy 1 lệnh nguyên tử `SubtaskRequest.findOneAndUpdate({ _id, status: 'Pending', assignedStaffId: null }, { $set: { status: 'InProgress', assignedStaffId, claimedAt } })` — người nhanh hơn nhận `200`, người thứ 2 nhận `null` và trả **`409`**.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/models/Room.js:18-39`, `src/services/room.service.js` (`validateRoomReferences`, `canStaffAccessRoom`, `ensureDefaultRooms`), `src/services/subtaskRequest.service.js` (`claimSubtask`), `tests/roomAndQueue.test.js`.
+  - Fail Cases: Trộn Vet & Groomer trong cùng phòng → `400`; tắt phòng còn Sub-task mở → `409`; nhân sự ngoài `staffIds` xem/claim → `403`; claim đúp → `409`.
+
+### Q76. [Cage Soft Delete & Status Lock] [Mức độ: Cực gắt] Tại sao Admin xóa chuồng bằng xóa mềm (`Deleted`) mà vẫn tạo lại được chuồng trùng nhãn và trùng tọa độ lưới? Và tại sao chặn sửa tay `status`?
+- **Ý đồ giám khảo**: Kiểm tra hiểu biết về Partial Unique Index kết hợp bảo toàn dữ liệu kiểm toán (`BR-22`).
+- **Trả lời miệng (30–45 giây)**: Chuồng cũ còn nằm trong lịch sử `CageAssignment` và `InpatientRecord` nên không được xóa vật lý (`BR-22`). Nhóm đặt **Partial Unique Index** trên `label` và `(zone, isIsolated, gridRow, gridCol)` với điều kiện `status: { $in: ['Available', 'Occupied'] }`: khi chuyển sang `Deleted`, chuồng tự thoát khỏi phạm vi index nên nhãn & tọa độ lưới được tái sử dụng ngay (đồng thời tự gỡ `reservedCageId` khỏi đơn `Booked`). Riêng `status` bị khóa trong `POST/PATCH` (`400`) để tránh tạo "chuồng ma" `Occupied` mà không có `CageAssignment`.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/models/Cage.js`, `src/validators/cage.validator.js`, `src/services/cage.service.js`, `tests/cage.test.js`.
+  - Fail Cases: Xóa/sửa cấu trúc chuồng đang `Occupied` → `409`; cố gửi `status` khi `PATCH` hoặc `status !== 'Available'` khi `POST` → `400`.
+
+### Q77. [Staff Queue Workload] [Mức độ: Nâng cao] Hệ thống tính độ đông hàng đợi 2 lớp cho Bác sĩ và Groomer thế nào để Lễ tân điều phối không bị dồn ca vào 1 người?
+- **Ý đồ giám khảo**: Kiểm tra khả năng tối ưu truy vấn tránh N+1 và thiết kế UX/BE đồng bộ.
+- **Trả lời miệng (30–45 giây)**: Lớp 1 (`GET /api/users/staff?includeWorkload=true`, tự bật mặc định cho Lễ tân): dùng **1 query `$in`** lấy toàn bộ `AppointmentService` đang `InProgress | Waiting` của tất cả `Veterinarian` và `Groomer` khớp bộ lọc, tính `inProgressCount`, `waitingCount`, `estimatedWaitMinutes` (tổng `defaultDuration`), `workloadStatus` (`Free | InExam | Busy`), rồi sắp xếp người ít thời gian chờ nhất lên đầu. Lớp 2 (`GET /api/users/staff/:staffId/queue`, chỉ `Receptionist`/`Admin`): trả chi tiết danh sách từng ca theo thứ tự `InProgress` → `Waiting` cấp cứu (`isEmergency`) → `enqueueAt` tăng dần.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/controllers/user.controller.js:136-177`, `src/services/user.service.js:412-548`, `tests/roomAndQueue.test.js`.
+  - Fail Cases: Role khác Lễ tân/Admin gọi `/queue` → `403`; truyền ID của `Receptionist`/`PetOwner` → `400`; không thấy nhân sự → `404`.
+
+### Q78. [Overdue 30m & Walk-in Visibility] [Mức độ: Nâng cao] Khi lịch hẹn quá 30 phút bị `JOB-01` chuyển sang `Overdue`, khách đến lại trong ngày có đặt/khám Walk-in tiếp được không? Và khách có xem được đơn Walk-in trên tài khoản của mình không?
+- **Ý đồ giám khảo**: Kiểm tra tính liền mạch nghiệp vụ thực tế tại phòng khám.
+- **Trả lời miệng (30–45 giây)**: Được cả 2 ạ. (1) Điều kiện chống trùng đơn trong ngày ở cả đặt online, dời lịch và Walk-in đều dùng `derivedStatus: { $nin: ['Cancelled', 'Done', 'Overdue'] }`, nên khách bị lỡ giờ (`Overdue`) hoặc đã khám xong (`Done`) vẫn đặt lại / khám Walk-in ngay trong ngày bình thường; (2) `GET /api/appointment-orders/me` và `GET /api/appointment-orders/me/:id` đã bỏ bộ lọc `isOnline: true` (vẫn khóa `ownerId = req.user.id` chống IDOR), nên chủ nuôi xem được đầy đủ cả lịch Online lẫn Walk-in.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/jobs/flagOverdueAppointments.job.js:5-75`, `src/services/appointmentOrder.service.js`, `src/services/walkIn.service.js`, `tests/walkIn.test.js`, `tests/flagOverdueJob.test.js`.
+
+### Q79. [3rd-Party / PayOS VietQR] [Mức độ: Cực gắt] Trình bày chi tiết luồng bảo mật PayOS API v2 (chữ ký, timeout, chống chốt đúp giữa Webhook và Polling `localhost`)?
+- **Ý đồ giám khảo**: Kiểm tra năng lực tích hợp cổng thanh toán thật chuẩn production.
+- **Trả lời miệng (30–45 giây)**: (1) Tạo link (`POST /:id/payos-url`): ký HMAC-SHA256 đúng 5 trường alphabet (`amount`, `cancelUrl`, `description` cắt ≤ 25 ký tự chuẩn NAPAS, `orderCode`, `returnUrl`), gọi API kèm `AbortController` 15s (vượt 15s trả **`504`**, PayOS lỗi trả **`502`**); (2) Webhook (`POST /payos-webhook`): sắp key `data` theo alphabet, chuẩn hóa `null`/`undefined` thành `''`, ký lại HMAC-SHA256 và so bằng **`crypto.timingSafeEqual`** (sai trả **`400`**, ping `orderCode=123` trả **`200`** cho PayOS lưu URL); (3) Chốt đơn (`markInvoicePaidAndFinalize`): cả Webhook và `GET /:id/payos-status` (hỗ trợ demo localhost) đều dùng lệnh nguyên tử `Invoice.findOneAndUpdate({ _id, paymentStatus: 'Unpaid' }, ...)` bên trong `runWithTransaction` nên dù 2 luồng chạy song song cũng không bao giờ chốt đúp.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/utils/payos.js:55-163`, `src/services/invoice.service.js:594-619, 734-862`, `docs/defense/third-party/02_PAYOS_VIETQR_PAYMENT.md`.
+
+### Q80. [3rd-Party / Email Nodemailer] [Mức độ: Nâng cao] Hệ thống dùng Email ở những luồng nào? Nếu Gmail SMTP lỗi giữa lúc khách đặt lịch online hay bác sĩ nhập viện thì nghiệp vụ chính có bị lỗi `500` không?
+- **Ý đồ giám khảo**: Kiểm tra kiến trúc tách lỗi phụ trợ (fault isolation) và bảo mật email.
+- **Trả lời miệng (30–45 giây)**: Có 3 luồng dùng Nodemailer Gmail SMTP: (1) OTP xác thực/đổi/quên mật khẩu (`user.service.js`, lưu bcrypt hash + TTL 5p + xóa sau khi dùng); (2) Thông báo lịch hẹn online mới gửi **BCC** toàn bộ Lễ tân để không lộ email lẫn nhau (`appointmentOrder.service.js:65-133`); (3) Thông báo nhập/xuất viện chỉ gửi cho chủ nuôi có **`isEmailVerified === true`** (`inpatientRecord.service.js:26-89`). Cả luồng 2 & 3 đều thoát HTML (`escapeHtml`) chống XSS và chạy **fire-and-forget** (bắt lỗi chỉ `console.error`), nên Gmail lỗi tuyệt đối không làm hỏng đơn đặt lịch hay hồ sơ nội trú.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/services/user.service.js:26-89`, `src/services/appointmentOrder.service.js:57-133`, `src/services/inpatientRecord.service.js:17-89`, `docs/defense/third-party/01_EMAIL_NODEMAILER_SMTP.md`.
+
+### Q81. [3rd-Party / Cloudinary & Upload] [Mức độ: Cực gắt] Tại sao mọi upload ảnh đều dùng `multer.memoryStorage()` stream lên Cloudinary thay vì lưu ổ đĩa, và hệ thống chặn file giả mạo + dọn ảnh rác ra sao?
+- **Ý đồ giám khảo**: Kiểm tra bảo mật file upload và quản trị tài nguyên đám mây.
+- **Trả lời miệng (30–45 giây)**: (1) Fail-fast kiểm tra 3 biến `CLOUDINARY_*` ngay khi startup (`server.js:3`); (2) Luôn gắn `protect` + `authorize` **trước** Multer để khách chưa đăng nhập không spam tràn RAM; (3) Stream trực tiếp từ RAM (`<= 5MB/ảnh`) bằng `upload_stream` (bật `secure: true` HTTPS) để tương thích container cloud không có ổ đĩa bền vững; (4) Luồng `Pet` và `AI Assessment` kiểm tra **Magic Bytes** thực sự của file chống đổi đuôi `.exe → .jpg`; `CommunityPost` ép `multipart/form-data` (gửi JSON trả **`415`**) và chặn truyền URL ngoài; (5) Luồng `Pet`, `GroomingNote`, `Subtask` đều gọi `cloudinary.uploader.destroy` dọn ảnh mồ côi khi DB lỗi/xung đột `409`, còn `AI Assessment` gọi AI xong mới upload Cloudinary.
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/config/cloudinary.js:1-17`, `src/middlewares/upload.middleware.js:1-172`, `src/routes/pet.routes.js:13-37`, `docs/defense/third-party/04_CLOUDINARY_IMAGE_STORAGE.md`.
+
+### Q82. [3rd-Party / Gemini & Groq AI Failover] [Mức độ: Cực gắt] Làm sao chứng minh hệ thống AI không bị treo quá 30 giây, không bịa ra dịch vụ ảo, và vẫn chạy được nếu Gemini hết quota giữa lúc bảo vệ?
+- **Ý đồ giám khảo**: Kiểm tra kỹ thuật resilience, kiểm soát ảo giác (anti-hallucination) và tuân thủ `BR-20`.
+- **Trả lời miệng (30–45 giây)**: (1) `buildProviderAttempts` gom toàn bộ `GEMINI_API_KEY_1..N` nối tiếp `GROQ_API_KEY_1..N`, tự đổi Groq sang Vision model `qwen/qwen3.8-27b` khi có ảnh; (2) Đặt deadline cứng `startedAt + 30s`, khi còn lượt dự phòng chia quỹ timeout `ceil(remainingMs / min(remainingAttempts, 3))` qua `AbortController` nên 1 key treo không nuốt hết 30s — hết tất cả lượt mới trả **`504`** (nếu có timeout) hoặc **`503`** (`MSG34`); (3) `parseAndNormalizeAiJson` đối chiếu mọi dịch vụ gợi ý với `Map` dịch vụ `Active` thật trong MongoDB (loại sạch mã bịa), dịch mức độ trong `bookingNoteDraft` sang tiếng Việt (`Khẩn cấp`/`Cần theo dõi`/`Thông thường`), luôn gắn miễn trừ `MSG33` và lưu bảng riêng `ai_assessments` tách biệt hoàn toàn khỏi `MedicalRecord` (`BR-20`).
+- **Trace Code & HTTP Status (Mở chứng minh ngay)**:
+  - `src/utils/gemini.js:307-376, 533-666`, `src/services/aiAssessment.service.js:71-250`, `docs/defense/third-party/05_AI_GEMINI_AND_GROQ_FAILOVER.md`.
